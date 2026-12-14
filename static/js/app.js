@@ -78,7 +78,22 @@ async function start() {
 // flag values for the new context, then we redraw the page.
 async function switchShopper(newShopper) {
     shopper = newShopper;
-    await ldClient.identify(buildContext(shopper));
+
+    // Lock the menu until this switch finishes. Two switches at the same
+    // time could finish in the wrong order and show the wrong shopper.
+    const select = document.getElementById('shopper-select');
+    select.disabled = true;
+
+    // If LaunchDarkly cannot be reached, identify() fails. We still redraw
+    // the page for the new shopper, and the flags use their fallback values.
+    try {
+        await ldClient.identify(buildContext(shopper));
+    } catch (error) {
+        console.error('LaunchDarkly could not switch shoppers. Using fallback values.', error);
+    }
+
+    select.disabled = false;
+    select.focus();
     showEverything();
 }
 
