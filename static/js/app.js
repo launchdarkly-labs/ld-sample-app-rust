@@ -57,7 +57,9 @@ async function start() {
 
     // memberPricing is evaluated in Rust, not here. When it changes, we ask
     // the server for the products again so Rust can re-evaluate it.
-    ldClient.on('change:memberPricing', loadProducts);
+    // The browser and the Rust server each hear about a change separately,
+    // so we wait a second to let the server catch up before asking.
+    ldClient.on('change:memberPricing', () => setTimeout(loadProducts, 1000));
 
     // This listener hears about every flag change. We use it for the log.
     ldClient.on('change', logChanges);
