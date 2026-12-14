@@ -89,6 +89,9 @@ h2 {
     gap: 10px;
     font-size: 14px;
     color: var(--gray-nav);
+    /* Let the menu shrink on narrow screens instead of running off the page. */
+    min-width: 0;
+    white-space: nowrap;
 }
 
 .shop-as select {
@@ -98,6 +101,7 @@ h2 {
     background: var(--black);
     color: #FFFFFF;
     font: inherit;
+    min-width: 0;
 }
 
 /* Hero */
@@ -242,6 +246,11 @@ h2 {
 }
 
 @media (max-width: 760px) {
+    .nav {
+        gap: 16px;
+        padding: 0 16px;
+    }
+
     .hero {
         flex-direction: column;
     }
