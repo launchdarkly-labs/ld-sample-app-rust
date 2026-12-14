@@ -1,1 +1,232 @@
-# ld-sample-app-rust
+# LaunchDarkly Sample App for Rust and JavaScript
+
+ToggleWear Mini is a one-page swag store that shows how to use LaunchDarkly
+feature flags and targeting. The server is Rust. The page is plain
+JavaScript, with no framework and no build step.
+
+It is meant for learning, so the code is short and uses the simplest form of
+each SDK call.
+
+## What it shows
+
+| Flag key            | Type    | Evaluated in         | What it does                                  |
+| ------------------- | ------- | -------------------- | --------------------------------------------- |
+| `announcementOffer` | String  | Browser (JavaScript) | Picks the message in the bar at the top       |
+| `earlyAccessDrop`   | Boolean | Browser (JavaScript) | Shows or hides the "Early access" section     |
+| `memberPricing`     | Boolean | Server (Rust)        | Adds a 15% member discount to product prices  |
+
+Use the **Shop as** menu to switch between five shoppers. Each shopper is a
+LaunchDarkly context with a `role` and a `tier`. Segments group the shoppers
+by those attributes, and the flags target the segments.
+
+| Shopper        | Context key      | `role`      | `tier`     | Segment          |
+| -------------- | ---------------- | ----------- | ---------- | ---------------- |
+| Guest          | `guest`          | `shopper`   | `none`     | none             |
+| Alex Rivera    | `alex-rivera`    | `shopper`   | `gold`     | Gold Members     |
+| Diane Whitaker | `diane-whitaker` | `shopper`   | `platinum` | Platinum Members |
+| Megan Caldwell | `megan-caldwell` | `beta`      | `none`     | Beta Testers     |
+| Chris Donovan  | `chris-donovan`  | `developer` | `none`     | Developers       |
+
+The page updates as soon as you change a flag in LaunchDarkly. There is no
+need to reload.
+
+## Where to look in the code
+
+| To learn how to...                 | Look at                                            |
+| ---------------------------------- | -------------------------------------------------- |
+| Connect the Rust SDK               | `main()` in `src/main.rs`                          |
+| Build a context in Rust            | `build_context()` in `src/main.rs`                 |
+| Evaluate a flag in Rust            | `get_products()` in `src/main.rs`                  |
+| Start the JavaScript SDK           | `start()` in `static/js/app.js`                    |
+| Listen for flag changes            | `start()` in `static/js/app.js`                    |
+| Evaluate a flag in JavaScript      | `showAnnouncement()` in `static/js/app.js`         |
+| Switch to a different context      | `switchShopper()` in `static/js/app.js`            |
+
+### A note on listeners
+
+The JavaScript SDK has flag change listeners, and this app uses them
+(`ldClient.on('change:flagKey', ...)`).
+
+The Rust SDK does not have a flag change listener. It does not need one
+here: the Rust client keeps a streaming connection open, so every call to
+`bool_variation` uses the latest rules. To update the page when
+`memberPricing` changes, the browser listens for that flag and asks the Rust
+server for the products again.
+
+## Requirements
+
+* Rust 1.98 or higher, installed with [rustup](https://rustup.rs)
+* A C compiler, which some of the Rust libraries need to build:
+  - macOS: `xcode-select --install`
+  - Debian or Ubuntu: `sudo apt install build-essential`
+  - Windows: the "Desktop development with C++" tools that the Rust installer offers
+* A LaunchDarkly account. A free trial or Developer plan is enough.
+* A browser with internet access. The page loads the LaunchDarkly JavaScript
+  SDK and a font from public CDNs.
+
+To check your Rust version:
+
+```
+rustc --version
+```
+
+If it is lower than 1.98, update it:
+
+```
+rustup update
+```
+
+## LaunchDarkly setup
+
+Do all of these steps in one project and one environment, for example the
+**Test** environment of a new project. Segments and flag rules belong to an
+environment, so use the keys from that same environment later.
+
+### 1. Create four segments
+
+In **Segments**, choose **Create segment**, then **Rule-based segment**.
+Give each segment one rule. Leave the context kind as `user`.
+
+| Name             | Key                | Rule                               |
+| ---------------- | ------------------ | ---------------------------------- |
+| Developers       | `developers`       | `role` is one of `developer`       |
+| Beta Testers     | `beta-testers`     | `role` is one of `beta`            |
+| Gold Members     | `gold-members`     | `tier` is one of `gold`            |
+| Platinum Members | `platinum-members` | `tier` is one of `platinum`        |
+
+`role` and `tier` will not appear in the attribute menu until the app has
+run once. Type the name and choose to add it.
+
+### 2. Create three flags
+
+In **Flags**, choose **Create flag**. For every flag:
+
+* Use the exact key shown. LaunchDarkly suggests a key based on the name, so
+  edit the key before you save. Keys cannot be changed later.
+* Check **SDKs using Client-side ID** under *Client-side SDK availability*.
+  Without it, the browser cannot see the flag.
+
+**Announcement Offer**
+
+| Setting    | Value                                                     |
+| ---------- | --------------------------------------------------------- |
+| Key        | `announcementOffer`                                       |
+| Type       | String                                                    |
+| Variations | `free-shipping`, `first-order-discount`, `member-message` |
+
+**Early Access Drop**
+
+| Setting    | Value             |
+| ---------- | ----------------- |
+| Key        | `earlyAccessDrop` |
+| Type       | Boolean           |
+| Variations | `true`, `false`   |
+
+**Member Pricing**
+
+| Setting    | Value           |
+| ---------- | --------------- |
+| Key        | `memberPricing` |
+| Type       | Boolean         |
+| Variations | `true`, `false` |
+
+### 3. Add targeting rules
+
+Open each flag, add the rule, set the default rule, turn the flag **On**,
+then choose **Review and save**.
+
+| Flag                | Rule                                                                           | Default rule            | When off                |
+| ------------------- | ------------------------------------------------------------------------------ | ----------------------- | ----------------------- |
+| `announcementOffer` | Context is in segment Gold Members or Platinum Members: serve `member-message` | serve `free-shipping`   | serve `free-shipping`   |
+| `earlyAccessDrop`   | Context is in segment Beta Testers or Developers: serve `true`                 | serve `false`           | serve `false`           |
+| `memberPricing`     | Context is in segment Gold Members or Platinum Members: serve `true`           | serve `false`           | serve `false`           |
+
+The `first-order-discount` variation is not used by a rule. It is there for
+you to try: make it the default rule and watch the bar change.
+
+The app still runs if a flag is missing. It uses the fallback value in the
+code instead.
+
+### 4. Copy your keys
+
+Choose the project and environment you used above. Open the environment's
+keys (press Cmd+K or Ctrl+K and search for "copy SDK key") and copy two
+values:
+
+* **SDK key**: starts with `sdk-`. This is a secret. The Rust server uses it.
+* **Client-side ID**: a 24 character ID. This one is safe to send to
+  browsers. The JavaScript SDK uses it.
+
+## App setup
+
+Clone this repo locally
+
+```
+git clone https://github.com/launchdarkly-labs/ld-sample-app-rust.git
+cd ld-sample-app-rust
+```
+
+Add LaunchDarkly keys
+
+* Rename `.env.example` to `.env`
+* In the `.env` file, replace the fake keys with your SDK key and client-side ID
+
+```
+LD_SDK_KEY=sdk-your-sdk-key
+LD_CLIENT_KEY=your-client-side-id
+```
+
+The `.env` file is in `.gitignore`, so your keys will not be committed. You
+can also set `LD_SDK_KEY` and `LD_CLIENT_KEY` as normal environment
+variables instead of using a `.env` file.
+
+## Run
+
+To run the site:
+
+```
+cargo run
+```
+
+The first run downloads and builds the libraries, which takes a few minutes.
+When it is ready you will see:
+
+```
+LaunchDarkly SDK successfully initialized!
+ToggleWear Mini is running at http://localhost:3000
+```
+
+In your browser, navigate to:
+
+```
+http://localhost:3000
+```
+
+Press Ctrl+C to stop the server.
+
+## Try it
+
+1. Choose **Megan Caldwell** in the **Shop as** menu. The Early access
+   section appears, because she is in the Beta Testers segment.
+2. Choose **Alex Rivera**. The announcement changes and prices show a member
+   discount, because he is in the Gold Members segment.
+3. In LaunchDarkly, change the default rule of `announcementOffer` to serve
+   `first-order-discount` and save. Watch the bar change for the Guest
+   shopper and a new line appear in the **Change listener log**.
+
+The log also gets new lines when you switch shoppers. The listeners run
+whenever a flag value changes for the current context, whatever the cause.
+
+## Troubleshooting
+
+| Problem                                               | Fix                                                                                                         |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `requires rustc 1.98`                                 | Run `rustup update`.                                                                                        |
+| `'LD_SDK_KEY' is not set`                             | Create the `.env` file in the project folder and run `cargo run` from that folder.                          |
+| `LaunchDarkly SDK failed to initialize`               | The SDK key is wrong. Copy it again. Make sure it is the SDK key, not the mobile key or client-side ID.     |
+| Browser console says `Environment not found`          | The client-side ID is wrong, or it is from a different environment than the SDK key.                        |
+| A flag never changes in the browser                   | Check **SDKs using Client-side ID** on that flag, and check the flag key matches exactly.                   |
+| Switching shoppers changes nothing                    | Check the flag is **On** and the segments are in the same environment as your keys.                         |
+| Port 3000 is already in use                           | Stop the other program, or change `3000` near the end of `src/main.rs`.                                     |
+
+Enjoy!

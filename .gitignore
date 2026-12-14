@@ -16,3 +16,7 @@ Cargo.lock
 dev.http
 .vscode
 .cargo
+
+# Local keys and macOS clutter
+.env
+.DS_Store
