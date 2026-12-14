@@ -202,6 +202,9 @@ In your browser, navigate to:
 http://localhost:3000
 ```
 
+If you change `src/main.rs`, stop the server and run `cargo run` again.
+Changes to the files in `static` show up when you reload the page.
+
 Press Ctrl+C to stop the server.
 
 ## Try it
@@ -219,14 +222,14 @@ whenever a flag value changes for the current context, whatever the cause.
 
 ## Troubleshooting
 
-| Problem                                               | Fix                                                                                                         |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `requires rustc 1.98`                                 | Run `rustup update`.                                                                                        |
-| `'LD_SDK_KEY' is not set`                             | Create the `.env` file in the project folder and run `cargo run` from that folder.                          |
-| `LaunchDarkly SDK failed to initialize`               | The SDK key is wrong. Copy it again. Make sure it is the SDK key, not the mobile key or client-side ID.     |
-| Browser console says `Environment not found`          | The client-side ID is wrong, or it is from a different environment than the SDK key.                        |
-| A flag never changes in the browser                   | Check **SDKs using Client-side ID** on that flag, and check the flag key matches exactly.                   |
-| Switching shoppers changes nothing                    | Check the flag is **On** and the segments are in the same environment as your keys.                         |
-| Port 3000 is already in use                           | Stop the other program, or change `3000` near the end of `src/main.rs`.                                     |
+| Problem                                      | Fix                                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `requires rustc 1.98`                        | Run `rustup update`.                                                                                    |
+| `LD_SDK_KEY is not set`                      | A key is missing (the message may name `LD_CLIENT_KEY` instead). Create the `.env` file in the project folder and run `cargo run` from that folder. |
+| `LaunchDarkly SDK failed to initialize`      | The SDK key is wrong. Copy it again. Make sure it is the SDK key, not the mobile key or client-side ID. |
+| Browser console says `Environment not found` | The client-side ID is wrong, or it is from a different environment than the SDK key.                    |
+| A flag never changes in the browser          | Check **SDKs using Client-side ID** on that flag, and check the flag key matches exactly.               |
+| Switching shoppers changes nothing           | Check the flag is **On** and the segments are in the same environment as your keys.                     |
+| `Could not start the server on port 3000`    | Another program is using the port. Stop the other program, or change `PORT` near the top of `src/main.rs`. |
 
 Enjoy!

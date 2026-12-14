@@ -12,9 +12,13 @@ use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::env;
+use std::process;
 use std::sync::Arc;
 use std::time::Duration;
 use warp::Filter;
+
+/// The port the site runs on.
+const PORT: u16 = 3000;
 
 // ---------------------------------------------------------------------------
 // Sample data
@@ -134,12 +138,23 @@ fn get_products(query: HashMap<String, String>, client: Arc<Client>) -> impl war
 // Start up
 // ---------------------------------------------------------------------------
 
+/// Reads a key from the environment. If the key is missing, this prints a
+/// message and stops the app.
+fn read_key(name: &str) -> String {
+    env::var(name).unwrap_or_else(|_| {
+        eprintln!(
+            "{name} is not set. Add it to the .env file, or set it as an environment variable."
+        );
+        process::exit(1);
+    })
+}
+
 #[tokio::main]
 async fn main() {
     // Read LD_SDK_KEY and LD_CLIENT_KEY from a .env file, if there is one.
     dotenvy::dotenv().ok();
-    let sdk_key = env::var("LD_SDK_KEY").expect("'LD_SDK_KEY' is not set");
-    let client_side_id = env::var("LD_CLIENT_KEY").expect("'LD_CLIENT_KEY' is not set");
+    let sdk_key = read_key("LD_SDK_KEY");
+    let client_side_id = read_key("LD_CLIENT_KEY");
 
     // Connect to LaunchDarkly. Create one client and share it for the life
     // of the app. It keeps a streaming connection open, so flag changes
@@ -150,9 +165,10 @@ async fn main() {
     let client = Arc::new(Client::build(config).expect("Client failed to build"));
     client.start_with_default_executor();
 
-    match client.wait_for_initialization(Duration::from_secs(10)).await {
+    // Wait up to 5 seconds for the first set of flag data.
+    match client.wait_for_initialization(Duration::from_secs(5)).await {
         Some(true) => println!("LaunchDarkly SDK successfully initialized!"),
-        _ => println!("LaunchDarkly SDK failed to initialize. Flags will use fallback values."),
+        _ => eprintln!("LaunchDarkly SDK failed to initialize. Flags will use fallback values."),
     }
 
     // Note: unlike most LaunchDarkly server SDKs, the Rust SDK does not have
@@ -170,14 +186,26 @@ async fn main() {
         .and(warp::query::<HashMap<String, String>>())
         .map(move |query| get_products(query, client_for_route.clone()));
 
-    // Everything else is a plain file from the static folder.
-    let static_files = warp::fs::dir("static");
+    // Everything else is a plain file from the static folder. The header
+    // tells browsers to check for a newer copy every time, so your edits
+    // always show up.
+    let static_files =
+        warp::fs::dir("static").with(warp::reply::with::header("cache-control", "no-cache"));
 
     let routes = config_route.or(products_route).or(static_files);
 
-    println!("ToggleWear Mini is running at http://localhost:3000");
+    // Start listening. This fails if another program is using the port.
+    let listener = match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("Could not start the server on port {PORT}: {error}");
+            process::exit(1);
+        }
+    };
+
+    println!("ToggleWear Mini is running at http://localhost:{PORT}");
     tokio::select! {
-        _ = warp::serve(routes).run(([0, 0, 0, 0], 3000)) => {}
+        _ = warp::serve(routes).incoming(listener).run() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
 
