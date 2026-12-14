@@ -1,14 +1,15 @@
 [package]
 name = "app"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+# The LaunchDarkly SDK below needs at least this version of Rust.
+# Run `rustup update` if cargo complains.
+rust-version = "1.98"
 
 [dependencies]
-handlebars = "5.1.2"
-launchdarkly-server-sdk = "2.1.0"
-serde = { version = "1.0.203", features = ["derive"] }
-serde_json = "1.0.117"
-tokio = { version = "1.38.0", features = ["full"] }
-warp = "0.3.7"
+dotenvy = "0.15.7"
+launchdarkly-server-sdk = "3.4.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+warp = { version = "0.4.4", features = ["server"] }

@@ -1,78 +1,187 @@
-use std::env;
-use std::sync::Arc;
+// ToggleWear Mini: a small storefront that shows how to use LaunchDarkly
+// feature flags and targeting from Rust (this file) and from JavaScript
+// in the browser (static/js/app.js).
+//
+// What to look for in this file:
+//   1. Connecting to LaunchDarkly      -> main()
+//   2. Building a context              -> build_context()
+//   3. Evaluating a flag for a context -> get_products()
 
-use handlebars::Handlebars;
 use launchdarkly_server_sdk::{Client, ConfigBuilder, Context, ContextBuilder};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::HashMap;
+use std::env;
+use std::sync::Arc;
+use std::time::Duration;
 use warp::Filter;
 
-struct WithTemplate<T: Serialize> {
+// ---------------------------------------------------------------------------
+// Sample data
+// ---------------------------------------------------------------------------
+
+/// The people you can "shop as". Each one becomes a LaunchDarkly context.
+/// `role` and `tier` are the attributes the targeting rules look at.
+#[derive(Serialize)]
+struct Shopper {
+    key: &'static str,
     name: &'static str,
-    value: T,
+    role: &'static str, // "shopper", "beta" or "developer"
+    tier: &'static str, // "none", "gold" or "platinum"
+    anonymous: bool,
 }
 
-fn render<T>(template: WithTemplate<T>, hbs: Arc<Handlebars<'_>>) -> impl warp::Reply
-where
-    T: Serialize,
-{
-    let render = hbs
-        .render(template.name, &template.value)
-        .unwrap_or_else(|err| err.to_string());
-    warp::reply::html(render)
+#[rustfmt::skip]
+const SHOPPERS: [Shopper; 5] = [
+    Shopper { key: "guest",          name: "Guest",          role: "shopper",   tier: "none",     anonymous: true },
+    Shopper { key: "alex-rivera",    name: "Alex Rivera",    role: "shopper",   tier: "gold",     anonymous: false },
+    Shopper { key: "diane-whitaker", name: "Diane Whitaker", role: "shopper",   tier: "platinum", anonymous: false },
+    Shopper { key: "megan-caldwell", name: "Megan Caldwell", role: "beta",      tier: "none",     anonymous: false },
+    Shopper { key: "chris-donovan",  name: "Chris Donovan",  role: "developer", tier: "none",     anonymous: false },
+];
+
+struct Product {
+    name: &'static str,
+    price: u32, // whole US dollars
+    image: &'static str,
+    early_access: bool, // part of the "early access drop"
 }
 
-fn context_str() -> Context {
-    ContextBuilder::new("018ee873-7b09-7f26-b296-0358b2ff1c87")
-        .kind("device")
-        .name("Linux")
+#[rustfmt::skip]
+const PRODUCTS: [Product; 8] = [
+    Product { name: "ToggleWear Hoodie",  price: 68, image: "hoodie.webp",     early_access: true },
+    Product { name: "ToggleWear Tee",     price: 34, image: "tee.webp",        early_access: true },
+    Product { name: "Bucket Hat",         price: 34, image: "bucket-hat.webp", early_access: true },
+    Product { name: "Checkerboard Socks", price: 18, image: "socks.webp",      early_access: true },
+    Product { name: "ToggleWear Cap",     price: 32, image: "cap.webp",        early_access: false },
+    Product { name: "Enamel Mug Set",     price: 28, image: "mugs.webp",       early_access: false },
+    Product { name: "Sticker Pack",       price: 12, image: "stickers.webp",   early_access: false },
+    Product { name: "Canvas Tote",        price: 24, image: "tote.webp",       early_access: false },
+];
+
+// ---------------------------------------------------------------------------
+// LaunchDarkly
+// ---------------------------------------------------------------------------
+
+/// A context tells LaunchDarkly who a flag is being evaluated for.
+/// Targeting rules match on its attributes (here: `role` and `tier`).
+/// The browser builds the same context in static/js/app.js.
+fn build_context(shopper: &Shopper) -> Context {
+    ContextBuilder::new(shopper.key)
+        .kind("user")
+        .name(shopper.name)
+        .anonymous(shopper.anonymous)
+        .set_string("role", shopper.role)
+        .set_string("tier", shopper.tier)
         .build()
         .expect("Failed to build context")
 }
 
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+/// GET /api/config
+/// Gives the browser what it needs to start the JavaScript SDK.
+/// The client-side ID is safe to share with browsers. The SDK key is not.
+fn get_config(client_side_id: String) -> impl warp::Reply {
+    warp::reply::json(&json!({
+        "clientSideId": client_side_id,
+        "shoppers": SHOPPERS,
+    }))
+}
+
+/// GET /api/products?shopper=alex-rivera
+/// Evaluates the `memberPricing` flag in Rust for the chosen shopper.
+fn get_products(query: HashMap<String, String>, client: Arc<Client>) -> impl warp::Reply {
+    // Find the shopper the browser asked for. Fall back to the guest.
+    let shopper = SHOPPERS
+        .iter()
+        .find(|shopper| Some(shopper.key) == query.get("shopper").map(String::as_str))
+        .unwrap_or(&SHOPPERS[0]);
+    let context = build_context(shopper);
+
+    // Evaluate the flag. The last argument is the fallback value, used when
+    // the flag does not exist or LaunchDarkly cannot be reached.
+    let member_pricing = client.bool_variation(&context, "memberPricing", false);
+
+    let products: Vec<_> = PRODUCTS
+        .iter()
+        .map(|product| {
+            // Members get 15% off, rounded to the nearest dollar.
+            let member_price = if member_pricing {
+                Some((product.price as f64 * 0.85).round() as u32)
+            } else {
+                None
+            };
+            json!({
+                "name": product.name,
+                "price": product.price,
+                "memberPrice": member_price,
+                "image": product.image,
+                "earlyAccess": product.early_access,
+            })
+        })
+        .collect();
+
+    warp::reply::json(&json!({
+        "memberPricing": member_pricing,
+        "products": products,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Start up
+// ---------------------------------------------------------------------------
+
 #[tokio::main]
 async fn main() {
-    // Connect to LaunchDarkly
-    let sdkkey = env::var("LD_SDK_KEY").expect("'LD_SDK_KEY' key not set");
-    let config = ConfigBuilder::new(&sdkkey)
+    // Read LD_SDK_KEY and LD_CLIENT_KEY from a .env file, if there is one.
+    dotenvy::dotenv().ok();
+    let sdk_key = env::var("LD_SDK_KEY").expect("'LD_SDK_KEY' is not set");
+    let client_side_id = env::var("LD_CLIENT_KEY").expect("'LD_CLIENT_KEY' is not set");
+
+    // Connect to LaunchDarkly. Create one client and share it for the life
+    // of the app. It keeps a streaming connection open, so flag changes
+    // arrive within moments and every evaluation uses the latest rules.
+    let config = ConfigBuilder::new(&sdk_key)
         .build()
-        .expect("Config failed to build.");
-    let client = Arc::new(Client::build(config).expect("Client failed to build."));
+        .expect("Config failed to build");
+    let client = Arc::new(Client::build(config).expect("Client failed to build"));
     client.start_with_default_executor();
-    if !client.initialized_async().await {
-        panic!("Client failed to initialize");
+
+    match client.wait_for_initialization(Duration::from_secs(10)).await {
+        Some(true) => println!("LaunchDarkly SDK successfully initialized!"),
+        _ => println!("LaunchDarkly SDK failed to initialize. Flags will use fallback values."),
     }
 
-    // Setup HTML template
-    let mut hb = Handlebars::new();
-    hb.register_template_file("index", "./templates/index.html")
-        .unwrap();
-    let hb = Arc::new(hb);
-    let handlebars = move |with_template| render(with_template, hb.clone());
+    // Note: unlike most LaunchDarkly server SDKs, the Rust SDK does not have
+    // a flag change listener yet. That is fine here: the client always holds
+    // the latest flag data, so each request evaluates the current rules. The
+    // browser listens for changes instead (see static/js/app.js).
 
-    // Set route to template
-    let client_filter = warp::any().map(move || client.clone());
-    let route = warp::get()
-        .and(warp::path::end())
-        .and(client_filter.clone())
-        .map(move |client: Arc<Client>| {
-            let flagvalue = client
-                .bool_variation(&context_str(), "test-flag", false)
-                .to_string();
-            WithTemplate {
-                name: "index",
-                value: json!({"flagvalue": flagvalue}),
-            }
-        })
-        .map(handlebars);
+    let config_route = warp::path!("api" / "config")
+        .and(warp::get())
+        .map(move || get_config(client_side_id.clone()));
 
-    let (_addr, svc) =
-        warp::serve(route).bind_with_graceful_shutdown(([0, 0, 0, 0], 8000), async move {
-            tokio::signal::ctrl_c()
-                .await
-                .expect("Couldn't bind interrupt signal");
-        });
-    svc.await;
+    let client_for_route = client.clone();
+    let products_route = warp::path!("api" / "products")
+        .and(warp::get())
+        .and(warp::query::<HashMap<String, String>>())
+        .map(move |query| get_products(query, client_for_route.clone()));
 
+    // Everything else is a plain file from the static folder.
+    let static_files = warp::fs::dir("static");
+
+    let routes = config_route.or(products_route).or(static_files);
+
+    println!("ToggleWear Mini is running at http://localhost:3000");
+    tokio::select! {
+        _ = warp::serve(routes).run(([0, 0, 0, 0], 3000)) => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+
+    // Send any analytics events that are still waiting, then disconnect.
+    client.close();
     println!("Service closed successfully");
 }
