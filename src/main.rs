@@ -6,6 +6,7 @@
 //   1. Connecting to LaunchDarkly      -> main()
 //   2. Building a context              -> build_context()
 //   3. Evaluating a flag for a context -> get_products()
+//   4. Sending a custom event          -> add_to_cart()
 
 use launchdarkly_server_sdk::{Client, ConfigBuilder, Context, ContextBuilder};
 use serde::Serialize;
@@ -95,19 +96,26 @@ fn get_config(client_side_id: String) -> impl warp::Reply {
     }))
 }
 
+/// Finds the shopper the browser asked for. Falls back to the guest.
+fn find_shopper(query: &HashMap<String, String>) -> &'static Shopper {
+    SHOPPERS
+        .iter()
+        .find(|shopper| Some(shopper.key) == query.get("shopper").map(String::as_str))
+        .unwrap_or(&SHOPPERS[0])
+}
+
 /// GET /api/products?shopper=alex-rivera
 /// Evaluates the `memberPricing` flag in Rust for the chosen shopper.
 fn get_products(query: HashMap<String, String>, client: Arc<Client>) -> impl warp::Reply {
-    // Find the shopper the browser asked for. Fall back to the guest.
-    let shopper = SHOPPERS
-        .iter()
-        .find(|shopper| Some(shopper.key) == query.get("shopper").map(String::as_str))
-        .unwrap_or(&SHOPPERS[0]);
-    let context = build_context(shopper);
+    let context = build_context(find_shopper(&query));
 
     // Evaluate the flag. The last argument is the fallback value, used when
     // the flag does not exist or LaunchDarkly cannot be reached.
-    let member_pricing = client.bool_variation(&context, "memberPricing", false);
+    //
+    // bool_variation() gives only the value. bool_variation_detail() also
+    // gives the reason for the value, such as which rule matched.
+    let detail = client.bool_variation_detail(&context, "memberPricing", false);
+    let member_pricing = detail.value.unwrap_or(false);
 
     let products: Vec<_> = PRODUCTS
         .iter()
@@ -130,8 +138,23 @@ fn get_products(query: HashMap<String, String>, client: Arc<Client>) -> impl war
 
     warp::reply::json(&json!({
         "memberPricing": member_pricing,
+        "memberPricingReason": detail.reason,
         "products": products,
     }))
+}
+
+/// POST /api/cart?shopper=alex-rivera&product=Bucket%20Hat
+/// Sends a custom event to LaunchDarkly. Metrics count these events, so
+/// you can measure what a flag change does to your shoppers.
+fn add_to_cart(query: HashMap<String, String>, client: Arc<Client>) -> impl warp::Reply {
+    let context = build_context(find_shopper(&query));
+    let product = query.get("product").cloned().unwrap_or_default();
+
+    // "add-to-cart" is the event key. A metric in LaunchDarkly listens for
+    // this key. The data is optional and can be any JSON.
+    let _ = client.track_data(context, "add-to-cart", json!({ "product": product }));
+
+    warp::reply::json(&json!({ "event": "add-to-cart", "product": product }))
 }
 
 // ---------------------------------------------------------------------------
@@ -186,13 +209,22 @@ async fn main() {
         .and(warp::query::<HashMap<String, String>>())
         .map(move |query| get_products(query, client_for_route.clone()));
 
+    let client_for_route = client.clone();
+    let cart_route = warp::path!("api" / "cart")
+        .and(warp::post())
+        .and(warp::query::<HashMap<String, String>>())
+        .map(move |query| add_to_cart(query, client_for_route.clone()));
+
     // Everything else is a plain file from the static folder. The header
     // tells browsers to check for a newer copy every time, so your edits
     // always show up.
     let static_files =
         warp::fs::dir("static").with(warp::reply::with::header("cache-control", "no-cache"));
 
-    let routes = config_route.or(products_route).or(static_files);
+    let routes = config_route
+        .or(products_route)
+        .or(cart_route)
+        .or(static_files);
 
     // Start listening. This fails if another program is using the port.
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
